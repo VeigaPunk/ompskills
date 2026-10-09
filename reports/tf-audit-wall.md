@@ -1,4 +1,4 @@
-# Audit — UFO Sighting wall integration (`tf-audit-wall`, round 1)
+# Audit — UFO Sighting wall integration (`tf-audit-wall`, rounds 1–2)
 
 Mission `tf-audit-wall`, fleet `tower1`, axis `audit-wall`. Scope: the **wall
 integration** of the tower fleet — fleet window, per-window pane ceiling,
@@ -26,7 +26,9 @@ Audited carriers:
 
 Round 1 ran one validated wave, **`tf-audit-wall-r1` = 32 lanes** (band `16–32`
 per wave, 100 per round; roles `scout 5 · reviewer 11 · mutation-tester 4 ·
-connector 4 · sentinel 3 · critic 3 · revenger 1 · simplifier 1`). Every lane was
+connector 4 · sentinel 3 · critic 3 · revenger 1 · simplifier 1`). Round 2 ran a
+verification-only wave of **16 lanes** (`tf-audit-wall-r2`) whose results are
+folded into every finding below and tabulated in their own section. Every lane was
 a leaf, read-only in both checkouts, sandboxed to its own tmux socket and `/tmp`
 scratch, and wrote one report to
 `.tower/fleets/tower1/reports/tf-audit-wall/<Lane>.md`.
@@ -40,11 +42,11 @@ the load-bearing ones here (F1, F2, F6-R3 below were reproduced by the L1).
 
 | dimension | verdict | basis |
 | --- | --- | --- |
-| fleet window | **sound in the normal case; one injection-class defect** | one lazily-created window per fleet, exact name, marker-bound panes, teardown when the fleet empties (V1) — but an all-digit fleet name mis-targets tmux (F1) and teardown can kill foreign panes in stale-marker states (F3) |
+| fleet window | **sound in the normal case; one injection-class defect, escalated by round 2** | one lazily-created window per fleet, exact name, marker-bound panes, teardown when the fleet empties (V1) — but an all-digit fleet name mis-targets tmux and can tear down the **default** window and permanently brick the wall (F1), and teardown can kill foreign panes in lost-evidence row states (F3) |
 | pane ceiling | **enforced; one fail-open consumer** | 6 comparison sites, all pane-creating paths guarded (lanes 07/09); dispatcher defaults the key instead of failing closed (F7) |
 | interactive TTY | **sound** | mission process inherits the pane pty (V2, lane 13) — with a launcher argv-injection hole on `base` (F2) |
 | wall verbs | **sound; five honesty/robustness notes** | all four verbs locked, identity-proved, literal-delivery only (lanes 19–24) — F5, F6, F9, F11 below |
-| `maxConcurrentL1` | **enforced, with a declaration/runtime gap** | boundary proven at 2 (V3) and at 16 (lane 28); the launcher gates declarations, the wall gates live rows (F4) |
+| `maxConcurrentL1` | **enforced, with a declaration/runtime gap** | boundary proven at 2 (V3) and at 16 (lane 28); the launcher gates declarations, the wall gates live rows (F4); round 2: a launch self-heals stale rows inside its own lock, so the "second launch is refused" half of round 1's headroom claim is **refuted** |
 | doc truth | **drifted** | band incident + unasserted mirrors (F8), plus smaller stale claims (F10, F11) |
 
 ## First-hand evidence (L1)
@@ -129,6 +131,23 @@ different window**, and a fleet named `1` addresses the default wall window.
 Remediation: refuse all-digit names in both grammar copies, or address fleet
 windows by `window_id` (`@N`) after `findWindowByName`.
 
+**Round 2 confirmed F1 end-to-end and escalated it** (lanes `VerifDigitFleetE2E`,
+`VerifDigitFleetOne`, `VerifFleetSinkCensus`): with windows `2 alpha` and `3 2`,
+a real `--fleet 2` launch exits 0 and puts its pane **inside `alpha`** while the
+manifest, status block and layout options all attribute it to the window named
+`2`; when the index window holds a live foreign pane the same mis-target trips
+`FOREIGN_PANES` and permanently wedges the digit fleet (identical refusal on
+retry, a leaked window named `2` left behind). A fleet named `1` puts its mission
+in the **default wall window**, and completing it **tore down the default
+window**; a later rename then renamed the surviving `1` window to `fleet`,
+bricking every subsequent verb (`TMUX_ERROR: no such window: ufo_sighting:1`).
+Census: **24 fleet-scoped tmux sinks are index-resolved and unsafe**
+(list-panes, set-option -w, rename-window, kill-window, display-message,
+select-layout, split-window), while the guard that decides *whether* to act
+(`findWindowByName`) matches by exact **name** — the guard and the action
+disagree about which window they mean. Self-inflicted extrusion of the pane in a
+fresh state also satisfies F3's kill precondition (no stale markers needed).
+
 ### F2 — HIGH — `spec.base` is an option-injection hole into `omp worktree add` (lane `InteractiveTtySentinel16`, FAIL; reproduced by L1)
 
 `loadSpec` only does `String(raw.base).trim()` (`tower-fleet.mjs:249`), and
@@ -156,6 +175,18 @@ adoption, so this is consistent-by-design rather than unique to teardown. Residu
 no re-enumeration between the `listPanes` snapshot (`:1160`) and `kill-window`
 (`:1179`) — a TOCTOU window for raw tmux clients.
 
+**Round 2 confirmed both F3 arms end-to-end with controls** (lanes
+`VerifTeardownPruneE2E`, `VerifTeardownLegacyNoPid`): the real prune leg was
+reached (101 → 100 stopped rows, the marked victim row evicted) and the foreign
+process (pid 952115, `sleep`) died with the window, while the no-eviction control
+kept the pid alive because `unmarkDriftedStalePanes` converged the marker with
+the row's recorded `panePid` and `:1178 if (!safe) return;` held. The legacy
+no-`panePid` arm killed its foreign pid within 2 ms of the verb (before the
+100 ms reaper could act — attribution is inside the verb), and both controls
+(unmarked pane; mismatched `panePid`) blocked exactly as predicted. Exposure is
+therefore precisely the *lost-evidence* row shapes, and the mitigation is the
+recorded `panePid`.
+
 ### F4 — MEDIUM — the launcher's gate is declaration-time, and one abort path loses the record (lane `L1BoundCritic29`)
 
 `sighting/tower-fleet.mjs` refuses `declared > maxConcurrentL1` (`:199-201`) but
@@ -167,6 +198,22 @@ and `COMMAND_MISSING` throw **before** the only `fleet.json` write (`:559`):
 demonstrated with the real tool — exit 2, one pane live, `fleet.json` absent, so
 that pane and its prompt are unrecorded. Fan-out drops the wall's structured
 `details{ceiling,active,headroom}` too.
+
+**Round 2 confirmed both legs and added three qualifications** (lanes
+`VerifPartialFleetLaunch`, `VerifWorktreeAbortUnrecorded`): a real fan-out that
+hit a pinned live ceiling mid-loop exited 2 `LAUNCH_PARTIAL` with `fleet.json`
+recording `ok:false`, the launched pane and `failure{code:LAUNCH_FAILED,
+detail:"L1_CEILING_EXCEEDED: global L1 mission ceiling is 2"}` — and the
+`WORKTREE_ADD_FAILED` abort was reproduced with a genuine git trigger (branch
+already checked out elsewhere): exit 2, mission 1 live on the wall, `fleet.json`
+never written (`stat` ENOENT; `:561` is the sole writer). Qualifications, all
+observed: (a) in a **0-of-2** refusal pass there is no `launchResult` anywhere, so
+the wall's `details{ceiling,active,headroom}` are unrecoverable from fleet state
+alone; (b) `fleet.json` is **per-invocation**, and a retry overwrote it while the
+first pass's pane stayed physically live — the record can contradict the wall;
+(c) the typed `LAUNCH_PARTIAL` message claims "the panes that did launch are live"
+even when the pass brought up zero panes. The same record-loss class also exists
+on the earlier `WALL_OPEN_FAILED` path.
 
 ### F5 — MEDIUM — `remove` by run-id can destroy a *newer* mission (lane `WallVerbsReviewer21`)
 
@@ -196,6 +243,29 @@ All other mutating paths were found fully covered (launch/resume/complete/remove
 steer/peek/reconcile/twin/register and every `writeManifest` site inside
 `withOperationLock`).
 
+**Round 2 turned R1 and R2 from traces into observed behaviour** (lanes
+`VerifRollbackRace`, `VerifStopIdentityRace`):
+
+- R1: with 12 launch workers oversubscribed onto one CPU, **7 witnesses** of a
+  `registered` marker observable with the lock free (peer releases at
+  +258456 µs, witness takes the lock at +267914 µs, rollback lands `prepared` at
+  +273889 µs) plus 113 contender refusals; the identifying control — the rollback
+  folded inside the lock in a `/tmp` copy — produced **zero** witnesses and zero
+  unlocked windows. Honest bound: the ~50 µs window is only hit under CPU
+  oversubscription, and the lane separates the in-lock `:2415` refusals from the
+  F6-R1 ones so the count is not inflated.
+- R2: a 25 ms sampler shows attempt A's late stop stamping the **resumed** row
+  (`exitCode 42`, `stoppedAt` moved) while attempt B's wrapper was still alive,
+  and `settleWallGeometry` → `killFleetWindowIfEmpty` then tore down the fleet
+  window holding the resumed pane — the live resumed mission was killed and the
+  row still names `paneId %3/panePid 950529` with A's exit code. Control arm
+  (same signals, no resume) attributed the exit code to its own pane.
+
+Side observation relevant to both: `mission.panePid` binds only the
+`__pane-run` wrapper, never the interactive child (`less`/`top`/curses children
+ran with their own pids), which is the same evidence gap R2 exploits
+(`VerifPaneTuiChild`).
+
 ### F7 — MEDIUM — `fleet-dispatcher` fails **open** on a missing `windowPaneCeiling` (lane `PaneCeilingConnector11`, FAIL)
 
 `loadDispatchPolicy` (`fleet-dispatcher.mjs:3738-3745`) defaults
@@ -204,6 +274,21 @@ steer/peek/reconcile/twin/register and every `writeManifest` site inside
 the same absence. With the key dropped the wall refuses to boot yet the
 dispatcher still grants 16 panes of fleet headroom (`:8048`) — exactly the hazard
 its own S-10 comment names for `maxConcurrentL1`.
+
+**Round 2 confirmed it with all legs run, and narrowed the blast radius** (lane
+`VerifDispatcherFailOpen`): on the real live config with only
+`sighting.windowPaneCeiling` deleted, the unpatched dispatcher's `once` exited 0
+with `runnerHeadroom 1056`, a *present-but-invalid* value (`0`) was refused with
+the "missing" usage error (only **absence** is defaulted), the real wall on the
+same bytes exited 2 (`UNEXPECTED_ERROR … missing sighting.windowPaneCeiling`) for
+every verb, and the consuming branch was observed admitting a fleet task whose
+window row did not exist (`no-row windowPaneCeiling()=16`, verified with an
+instrumented copy vs a configured `7`), with a capacity-0 control deferring
+`mission_headroom` instead. Qualifier: under a **single** config authority the
+wall's own status gate halts claims before that branch, so the defaulted
+headroom only governs admission in split-authority deployments (separate
+`spec.ufoRoot`/`UFO_SIGHTING_PATH` or a mid-pass config swap). The fail-open
+itself is confirmed; its reachability is conditional.
 
 ### F8 — MEDIUM — doc/config drift around the bounds (lanes `L1BoundConnector30` + `L1BoundScout27` + `DocTruthRevenger31`, FAIL)
 
@@ -276,6 +361,86 @@ holes.
   cites `ufo-sighting.mjs:167`/`fleet-dispatcher.mjs:3028` where the real requires
   are `base.mjs:166-168`/`fleet-dispatcher.mjs:3749-3751`.
 
+## Round 2 — verification results
+
+Wave `tf-audit-wall-r2` = **16 lanes** (band `16–32`, floor exactly; validated
+`plan` exit 0, one batched `task` call). Purpose: convert round-1 claims that
+rested on code tracing or on an isolated mechanism into observed end-to-end
+evidence, or refute them. Result: **15 lanes confirmed their round-1 claim end to
+end; 1 lane refuted a round-1 sub-claim** (below). Every lane re-used the
+hermetic fixture or a `/tmp` copy of the wall; no checkout was written.
+
+### Refutation (round-1 sub-claim corrected)
+
+`VerifStoppedRowHeadroom` **FAIL** — round 1 said a pane-less live row keeps
+`headroom 0` and "a second launch is refused until some verb runs
+`reconcileLocked`". The refusal half does not exist: **launching is the verb** —
+`launch` runs `reconcileLocked` inside its own critical section before
+`assertL1Capacity` (`:2422-2424` → `:2351`), as do `resume`, `twin` and
+`register`; 4/4 stale-row second launches exited 0 and retired the ghost row
+(`RECONCILE_UNATTESTED_STOP`) themselves, while 9 control refusals fired only
+against pane-attested live rows. What survives, observed: `status` never
+reconciles (a pane-less row keeps `active` high, `staleMissionCount 1`, frozen
+revision across 2.4 s), `complete` releases headroom inside its own envelope, and
+reconcile-marked stopped rows consume zero. `scheduleReconcile` also heals the
+burn when another pane records its stop, and with the wall session gone reconcile
+cannot heal at all (`:3808` early-returns) — only the next launch (which recreates
+the session) does.
+
+Relocated exposure: the **dispatcher's** admission gate reads the
+non-reconciling `status` (`:1188`, `:7712-7726`, `:8162`) and reconciles only
+*after* a launch has already failed (`:8790`), so a pane-less live row stalls
+dispatcher admission (liveness/conservatism) instead of causing a wall capacity
+failure — code-cited, `[INFERENCE]` in the lane report.
+
+### Additional round-2 confirmations worth naming
+
+- `VerifPaneTuiChild` (PASS) closes the interactive-TTY axis for full-screen
+  children: `less` scrolled/searched/quit under wall `steer` keys, `top` switched
+  CPU views, a curses program ran with `alternate_on=1` and a correct
+  `TIOCGWINSZ` (`terminal=160x44`), `peek --lines 44` returned the rendered
+  screen, and the copy-mode refusal delivered zero keys. It also measured that
+  `panePid` binds only the `__pane-run` wrapper, never the interactive child.
+- `VerifFleetSinkCensus` (PASS) counted **24 unsafe index-resolved fleet sinks**
+  and proved the name-matched guard vs index-resolved action divergence
+  (`kill-window -t 'ufo_sighting:=2'` destroyed the index-2 window while the
+  window named `2` survived).
+- `VerifBaseGateAbsence` (PASS) showed all 12 crafted `base` values pass `plan`
+  with exit 0 and land verbatim in argv slot 8, that `plan` **does** echo `base`
+  (a raw echo, not a gate), and that `base: null` becomes the literal `null`
+  rather than falling back to the repo HEAD branch — contradicting the launcher
+  header's documented default.
+- `VerifBaseDetachDrops` (PASS) confirmed the silent-loss variant through the
+  real launcher: `base: "--detach"`/`"-d"` exits 0, `fleet.json` `ok:true`,
+  `warnings: []`, and the worktree starts at repo HEAD.
+- `VerifPeekRecycledPane` (PASS) confirmed `DEAD_PANE`/`PANE_IN_MODE` refusals on
+  a live row whose pane was recycled to a foreign pid, with a tmux argv log
+  showing **zero** `capture-pane`/`send-keys` calls, an unchanged manifest, and a
+  healthy-pane control proving the instrumentation.
+- `VerifPartialFleetLaunch` / `VerifWorktreeAbortUnrecorded` (PASS) reproduced
+  F4's recorded and unrecorded legs with real triggers (see F4's round-2 note).
+
+### Round-2 lane ledger
+
+| lane | role | item | verdict | observed |
+| --- | --- | --- | --- | --- |
+| `VerifDigitFleetE2E` | mutation-tester | v-01 digit fleet pane displacement | PASS | pane landed in the index-2 window while manifest/status named the window `2`; `FOREIGN_PANES` wedge, leak, kill-leg resolution; reproduced twice |
+| `VerifDigitFleetOne` | sentinel | v-02 fleet named `1` | PASS | mission in the **default** window; completing it tore down the default window; rename fallback then bricked every verb (`TMUX_ERROR`) |
+| `VerifFleetSinkCensus` | scout | v-03 sink census | PASS | 24 unsafe index-resolved sinks; name-guard vs index-action divergence proven per verb |
+| `VerifBaseInjectionLauncher` | mutation-tester | v-04 base injection via launcher | PASS | `launch --apply` exit 0; worktree + branch in the unintended repo; clean baseline control |
+| `VerifBaseDetachDrops` | reviewer | v-05 `--detach` fallback | PASS | silent base loss with `ok:true`, no warning, at any layer |
+| `VerifBaseGateAbsence` | critic | v-06 no load-time base gate | PASS | 12 crafted bases admitted; `plan` echoes base but never guards it; `base: null` → literal `null` |
+| `VerifTeardownPruneE2E` | mutation-tester | v-07 pruned-row foreign pane | PASS | real prune (101→100) + foreign pid died with the window; no-eviction control blocked |
+| `VerifTeardownLegacyNoPid` | reviewer | v-08 legacy row without panePid | PASS | foreign pid dead 2 ms after the verb; controls A/D blocked; mitigation = recorded `panePid` |
+| `VerifRollbackRace` | mutation-tester | v-09 unlocked rollback race | PASS | 7 witnesses (unlocked `registered`, rollback to `prepared`) + 113 contender refusals; folded-lock mutant produced 0 |
+| `VerifStopIdentityRace` | mutation-tester | v-10 resumed row late stop | PASS | resumed row stamped with the dead attempt's `exitCode 42`; resumed fleet window + live pane destroyed |
+| `VerifDispatcherFailOpen` | reviewer | v-11 dispatcher missing ceiling | PASS | dispatcher exit 0 on keyless config; wall exit 2 on the same bytes; consuming branch observed; blast radius narrowed to split authority |
+| `VerifPartialFleetLaunch` | executor | v-12 partial fleet launch recorded | PASS | `LAUNCH_PARTIAL` + `fleet.json` truth; retry overwrite contradiction; 0-of-2 detail loss; message over-claim |
+| `VerifWorktreeAbortUnrecorded` | mutation-tester | v-13 worktree abort loses record | PASS | real git trigger: exit 2, pane live, `fleet.json` absent; same class on `WALL_OPEN_FAILED` |
+| `VerifPeekRecycledPane` | reviewer | v-14 recycled pane / copy mode | PASS | typed refusals with zero capture/send; healthy-pane control |
+| `VerifStoppedRowHeadroom` | reviewer | v-15 stopped vs completed headroom | **FAIL** | round-1 refusal leg refuted (launch self-heals); status staleness and dispatcher admission exposure relocated; complete releases immediately |
+| `VerifPaneTuiChild` | sentinel | v-16 interactive TUI child | PASS | `less`/`top`/curses render and take keys; WINCH correct; copy-mode refusal zero-mutation |
+
 ## Round-1 lane ledger
 
 32 lanes, one falsifiable claim each. `PASS` = the claim survived the evidence
@@ -325,22 +490,36 @@ only where they name a concrete site (F7, F6-R3).
 
 ## Residual uncertainty (unrun, named)
 
-- End-to-end pane displacement from a digit-only fleet name (F1) is
-  code-traced from the reproduced tmux resolution, not driven through a real
-  `--fleet 2` launch.
-- F2 was reproduced against `omp worktree add` directly; the same argv through
-  the **real launcher** (`launch --apply`) was not run.
-- F3's TOCTOU gap (no re-enumeration between `listPanes` and `kill-window`) is
-  code-read, not forced.
-- Dispatcher claim loop, `resume`/`register`/`twin` at the ceiling per verb, and
-  an `omp`-as-mission-child TTY run are code-cited only.
+Closed by round 2: F1's end-to-end displacement (observed, including the
+default-window teardown and wall bricking), F2 through the real launcher
+(observed), F3's real prune leg and its two controls (observed), F6-R1 (7
+witnesses with a lost-mutant control) and F6-R2 (observed stamp + teardown), F7's
+consuming branch (observed), the dispatcher-missing-ceiling wall refusal
+(observed), peek/steer on a recycled and copy-mode pane (observed), and TUI
+children in panes (observed: `less`, `top`, a curses program).
+
+Still open, stated as such:
+
+- F3's `listPanes` → `kill-window` TOCTOU gap is code-read, not forced.
+- Per-verb ceiling refusals driven end-to-end for `resume`/`twin`/`register`
+  were exercised by round-1 lane `PaneCeilingCritic09`, not repeated per verb at
+  the live value.
+- Dispatcher claim accounting under a **split** config authority (the shape F7
+  needs) was not driven with real launchers.
+- An `omp` process as the mission child (rather than `less`/`top`/curses) was
+  never run; round 2 proves the pane is TTY-complete for full-screen children,
+  which is the observable property, but not omp itself.
+- The clobber–restore incident's writer (~22:19→22:30 local) remains unattributed.
 - No LSP server answers these `.mjs` paths in this harness; semantic checks used
-  shipped exports and exact code paths, with `grep` as the recorded fallback.
+  shipped exports, exact code paths, and real runs, with `grep` as the recorded
+  fallback only.
 
 ## Housekeeping
 
-Some lanes wrote duplicate reports into `<worktree>/.ufo/scopes/tf-audit-wall-r1/`
-(the harness's relative `reportDir` resolved inside the worktree, which lanes are
-forbidden to write). Those duplicates and two stray scratch files (`err.txt`,
-`out.json`) were removed from this worktree before the commit; the canonical
-lane reports remain under `.tower/fleets/tower1/reports/tf-audit-wall/`.
+Lanes in both rounds wrote duplicate reports into
+`<worktree>/.ufo/scopes/tf-audit-wall-r{1,2}/` (the harness's relative `reportDir`
+resolved inside the worktree, which lanes are forbidden to write). The round-1
+duplicates plus two stray scratch files (`err.txt`, `out.json`) were verified
+byte-identical-or-superseded and removed before the first commit; the round-2
+duplicates were removed before the second. The canonical lane reports remain under
+`.tower/fleets/tower1/reports/tf-audit-wall/`.
