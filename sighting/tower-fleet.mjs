@@ -1120,7 +1120,7 @@ function verbClose(spec, authority, options) {
         ? `; the wall reports ${registry.staleCount} stale mission(s) with no live pane — \`bash <ufoRoot>/scripts/ufo-sighting reconcile\` may be required`
         : "";
       warn(`mission ${mission.id} is not in the wall's registry — nothing to complete${stale}`);
-      results.push({ id: mission.id, status: "absent", completed: false, paneLive: false, worktree });
+      results.push({ id: mission.id, status: "absent", exitCode: null, completed: false, paneLive: false, worktree });
       continue;
     }
     const paneLive = wallRowLive(liveById.get(mission.id));
@@ -1135,10 +1135,10 @@ function verbClose(spec, authority, options) {
       // aborting with nothing but a typed error.
       failures.push({ id: mission.id, detail });
       warn(`wall complete failed for ${mission.id} (exit ${completed.status}): ${detail}`);
-      results.push({ id: mission.id, status: completed.status, completed: false, paneLive, phase: wallRowPhase(row), failure: { code: "COMPLETE_FAILED", detail }, worktree });
+      results.push({ id: mission.id, status: "failed", exitCode: completed.status, completed: false, paneLive, phase: wallRowPhase(row), failure: { code: "COMPLETE_FAILED", detail }, worktree });
       continue;
     }
-    results.push({ id: mission.id, status: completed.status, completed: true, paneLive, phase: wallRowPhase(row), worktree });
+    results.push({ id: mission.id, status: "completed", exitCode: completed.status, completed: true, paneLive, phase: wallRowPhase(row), worktree });
   }
   if (options.json) {
     emitJson({ ok: failures.length === 0, verb: "close", fleet: spec.fleet, forced: Boolean(options.force), failures, missions: results, worktreeRemoval: "manual-only" });
@@ -1149,7 +1149,7 @@ function verbClose(spec, authority, options) {
       } else if (row.status === "absent") {
         process.stdout.write(`skipped ${row.id} — not in the wall's registry\n`);
       } else {
-        process.stdout.write(`FAILED ${row.id} — exit ${row.status}: ${row.failure?.detail ?? ""}\n`);
+        process.stdout.write(`FAILED ${row.id} — exit ${row.exitCode}: ${row.failure?.detail ?? ""}\n`);
       }
     }
     process.stdout.write("\nWorktrees are NEVER removed automatically. Preserve unmerged work first (inspect, then integrate or keep the branch).\n");
