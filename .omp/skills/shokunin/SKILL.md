@@ -3,22 +3,22 @@ name: shokunin
 description: >
   Shokunin (職人) — mint domain-specialist agents and train them on a
   continual learning path (curation, quality gating, understanding, expanding
-  perspective) on OMP and Devin CLI. Thin host binding over the canonical
+  perspective) on OMP. Thin host binding over the canonical
   kimi-shokunin protocol. Triggers: "shokunin", "mint a specialist", "craft
   round", "train <id>", "teach <id>". Anti-trigger: general orchestration and
   any-problem planning are tower/ufo, not this skill.
 metadata:
   axis_family: agents
   language: match-repo
-  substrate: omp, devin
+  substrate: omp
 ---
 
-# `/shokunin` — host binding (OMP, Devin)
+# `/shokunin` — host binding (OMP)
 
 A shokunin is a domain specialist that earns its domain through demonstrated
 craft and keeps learning: its corpus expands, the quality of what it holds
 rises, and it recognizes quality increasingly well. This file only binds that
-protocol to OMP and Devin; it adds no rules of its own.
+protocol to OMP; it adds no rules of its own.
 
 ## Canonical source — read it, don't re-memorize
 
@@ -54,14 +54,14 @@ lane at `<id>-shokunin/`. Deployment state does not override canonical rules.
 
 ## Host mapping
 
-| Canonical concept | OMP | Devin CLI |
-| --- | --- | --- |
-| In-session lane round | `task` with the filled `templates/round-prompt.md`, the lane repo as its only write scope | `run_subagent` (`subagent_general`) with the filled round prompt; name the lane repo's absolute path and require `workdir`/absolute paths |
-| Headless `SUBSTRATE_CMD` (watchdog) | `omp -p --cwd "%C" "@%P"` | `cd "%C" && devin -p --prompt-file "%P"`; the permission mode is the operator's choice, never assumed |
-| Non-author spot-check / promotion review | a fresh `task` the orchestrator dispatches | a fresh `run_subagent` the orchestrator dispatches (`ufo-reviewer` profile when installed) |
-| Godspeed | `task` hook injects it | prepend `~/.agents/skills/godspeed/directive.md` bytes to each fresh task |
-| Consulting a trained lane outside rounds | the operator promotes a card to `~/.omp/agent/agents/<id>-shokunin.md` (operator-owned; never written from here) | a profile `~/.config/devin/agents/<id>-shokunin.md`: frontmatter `name`, `description` (the lane `SKILL.md` description), no `model:`; body tells it to read the lane's `SKILL.md`, `PROVINCE.md`, `corpus/QUALITY.md` and relevant entries before answering, and to report candidate lessons rather than write the corpus |
-| Model | operator's OMP routing; never pinned | profile default; never passed |
+| Canonical concept | OMP |
+| --- | --- |
+| In-session lane round | `task` with the filled `templates/round-prompt.md`, the lane repo as its only write scope |
+| Headless `SUBSTRATE_CMD` (watchdog) | `omp -p --cwd "%C" "@%P"` |
+| Non-author spot-check / promotion review | a fresh `task` the orchestrator dispatches |
+| Godspeed | `task` hook injects it |
+| Consulting a trained lane outside rounds | the operator promotes a card to `~/.omp/agent/agents/<id>-shokunin.md` (operator-owned; never written from here) |
+| Model | operator's OMP routing; never pinned |
 
 A consulted lane is advisory: corpus writes happen inside its own rounds, so
 the lane identity, the gate, and the spot-check stay attached to every
