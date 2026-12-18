@@ -23,10 +23,11 @@ protocol to OMP; it adds no rules of its own.
 ## Canonical source — read it, don't re-memorize
 
 The protocol lives in the kimi-shokunin checkout: `$SHOKUNIN_PLUGIN`, else
-`~/Projects/kimi-shokunin`. Follow its load order on every activation:
+`~/.local/share/kimi-shokunin` (the local plugin copy). Follow
+its load order on every activation:
 `skills/shokunin/SKILL.md`, then `skills/shokunin/protocol/` — `PROTOCOL.md`,
 `PROTOCOL-APPENDIX.md`, `MISSION.md`, `AXES.md`, `CORPUS.md`, `LEARNING.md`.
-`protocol/` next to this file links there for callers that resolve it from
+`protocol/` next to this file is a copy of it for callers that resolve it from
 the skill directory. On process, gates, verdicts and the learning path the
 canonical files win; on host mechanics this file wins. If the checkout is
 missing, say so and stay advisory: plan, draft, review — never fabricate a
